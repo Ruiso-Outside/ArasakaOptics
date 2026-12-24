@@ -9,7 +9,7 @@ PF.view = (() => {
   // quadriculado do fundo transparente
   const checker = (() => {
     const c = PF.canvas(16, 16), cg = PF.g(c);
-    cg.fillStyle = "#2a2733"; cg.fillRect(0, 0, 16, 16);
+    cg.fillStyle = "#19192d"; cg.fillRect(0, 0, 16, 16);
     cg.fillStyle = "#353140"; cg.fillRect(0, 0, 8, 8); cg.fillRect(8, 8, 8, 8);
     return g.createPattern(c, "repeat");
   })();
@@ -64,7 +64,7 @@ PF.view = (() => {
   function render() {
     raf = 0;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.fillStyle = "#0b0a11";
+    g.fillStyle = "#0a0a15";
     g.fillRect(0, 0, W, H);
     const d = doc();
     if (!d) return;

@@ -24,6 +24,7 @@ PF.io = (() => {
     }
     const i = S.docs.indexOf(doc);
     S.docs.splice(i, 1);
+    clearDraft(doc);
     if (S.doc === doc) show(S.docs[Math.min(i, S.docs.length - 1)] || null);
     else PF.emit("doc", S.doc);
     return true;
@@ -103,7 +104,7 @@ PF.io = (() => {
 
   // ---------------------------------------------------------------- salvar
   function projectJson(doc) {
-    return JSON.stringify({ schema: 1, app: "Arasaka Optics", w: doc.w, h: doc.h, active: doc.layers.indexOf(doc.active),
+    return JSON.stringify({ schema: 1, app: "Imagens", w: doc.w, h: doc.h, active: doc.layers.indexOf(doc.active),
       layers: doc.layers.map((l) => ({ name: l.name, visible: l.visible, opacity: l.opacity, blend: l.blend, locked: l.locked, text: l.text, png: l.canvas.toDataURL("image/png") })) });
   }
   async function saveProject(as = false) {
@@ -111,8 +112,48 @@ PF.io = (() => {
     const r = await call("save", { text: projectJson(doc), path: as ? null : doc.projectPath, suggested: doc.name + ".pfoto", format: "pfoto" });
     if (!r) return;
     doc.projectPath = r.path; doc.name = r.name.replace(/\.pfoto$/i, ""); doc.dirty = false;
+    clearDraft(doc);
     PF.emit("doc", doc);
     PF.toast("Projeto salvo: " + r.name, "ok");
+  }
+
+  // ---------------------------------------------------------------- rascunho automático
+  // guarda as imagens com mudanças uns segundos depois da última edição (os PNGs são feitos fora da linha da tela)
+  const DRAFT_PIXELS = 120e6; // soma das camadas: acima disso o rascunho pesaria demais
+  const draftOf = new WeakMap(); // documento -> { id, step }
+  const draftKey = Date.now().toString(36);
+  let lastEdit = 0, drafting = false;
+  PF.on("history", () => { lastEdit = Date.now(); });
+  const pngUrl = async (canvas) => {
+    const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
+    return new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => no(f.error); f.readAsDataURL(blob); });
+  };
+  function clearDraft(doc) { const d = draftOf.get(doc); if (d) { draftOf.delete(doc); call("draft-clear", d.id).catch(() => {}); } }
+  async function saveDrafts() {
+    if (drafting || Date.now() - lastEdit < 8000) return;
+    drafting = true;
+    try {
+      for (const doc of [...S.docs]) {
+        const step = doc.past.length ? doc.past[doc.past.length - 1] : null, d = draftOf.get(doc);
+        if (!doc.dirty || !step || (d && d.step === step && d.n === doc.past.length) || doc.w * doc.h * doc.layers.length > DRAFT_PIXELS) continue;
+        const id = d ? d.id : `${draftKey}-${doc.id || PF.uid()}`, n = doc.past.length;
+        const snap = doc.layers.map((l) => ({ ...l })), active = doc.layers.indexOf(doc.active);
+        const layers = [];
+        for (const l of snap) layers.push({ name: l.name, visible: l.visible, opacity: l.opacity, blend: l.blend, locked: l.locked, text: l.text, png: await pngUrl(l.canvas) });
+        if (!S.docs.includes(doc) || !doc.dirty) continue; // fechou ou salvou enquanto isso
+        draftOf.set(doc, { id, step, n });
+        await call("draft-save", id, JSON.stringify({ schema: 1, app: "Imagens", name: doc.name, path: doc.projectPath || null, w: doc.w, h: doc.h, active, layers }));
+      }
+    } catch (e) { console.warn("rascunho", e); } finally { drafting = false; }
+  }
+  setInterval(saveDrafts, 5000);
+  async function offerDrafts() {
+    const list = await call("draft-list").catch(() => []);
+    if (!list.length) return;
+    const r = await PF.confirm("Recuperar o trabalho não salvo?", list.map((d) => `${d.project.name} · ${new Date(d.at).toLocaleString()}`).join("\n"), ["Recuperar", "Descartar", "Agora não"]);
+    if (r === 1) await call("draft-clear");
+    if (r !== 0) return;
+    for (const d of list) { const doc = await fromProject(d.project, d.project.name, d.project.path); doc.dirty = true; draftOf.set(doc, { id: d.id, step: null, n: -1 }); PF.emit("doc", doc); }
   }
 
   const TYPES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" };
@@ -132,6 +173,7 @@ PF.io = (() => {
     const r = await call("save", { bytes, path: null, suggested: `${doc.name}.${format}`, format });
     if (!r) return;
     doc.dirty = false;
+    clearDraft(doc);
     PF.emit("doc", doc);
     PF.emit("exported", doc);
     PF.toast("Imagem exportada: " + r.name, "ok", { label: "Mostrar", run: () => call("show-item", r.path) });
@@ -175,7 +217,7 @@ PF.io = (() => {
   // ---------------------------------------------------------------- pedidos da IA (Piphin LLM, via Hub)
   const POS = { top: [0.5, 0.06, "center"], center: [0.5, 0.45, "center"], bottom: [0.5, 0.86, "center"], "top-left": [0.05, 0.06, "left"],
     "top-right": [0.95, 0.06, "right"], "bottom-left": [0.05, 0.86, "left"], "bottom-right": [0.95, 0.86, "right"] };
-  const need = () => { if (!S.doc) throw new Error("Nenhuma imagem aberta no Arasaka Optics. Use open_image para abrir uma."); return S.doc; };
+  const need = () => { if (!S.doc) throw new Error("Nenhuma imagem aberta no Imagens. Use open_image para abrir uma."); return S.doc; };
   const info = () => {
     const d = S.doc;
     if (!d) return { open: false, note: "Nenhuma imagem aberta. Use open_image." };
@@ -275,5 +317,5 @@ PF.io = (() => {
   });
   window.addEventListener("beforeunload", () => { piphin.invoke("ui-unload"); });
 
-  return { show, add, close, openDialog, openPath, openFile, openLoaded, newDoc, place, loadImg, imgToCanvas, saveProject, exportImage, encode, copy, paste, fromImageCanvas };
+  return { offerDrafts, show, add, close, openDialog, openPath, openFile, openLoaded, newDoc, place, loadImg, imgToCanvas, saveProject, exportImage, encode, copy, paste, fromImageCanvas };
 })();
