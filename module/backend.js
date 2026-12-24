@@ -4,6 +4,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { readJson, writeJson, writeFile } = require("./safe-file");
 
 // Pastas do usuário: no Linux seguem o idioma do sistema (~/Imagens, ~/Músicas...) pelo user-dirs.dirs.
 // Se a pasta em inglês já existe (sistema em inglês ou dados de antes), continua nela.
@@ -27,13 +28,12 @@ const MAX_BYTES = 300 * 1024 * 1024;
 exports.activate = (ctx) => {
   const RECENT_FILE = path.join(ctx.dataDir, "recent.json");
   const PREFS_FILE = path.join(ctx.dataDir, "prefs.json");
-  const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return d; } };
   let recent = readJson(RECENT_FILE, []);
   const exportDir = () => path.join(userDir("Pictures"), "Piphin Foto");
 
   function remember(file) {
     recent = [file, ...recent.filter((f) => f.toLowerCase() !== file.toLowerCase())].slice(0, 12);
-    try { fs.writeFileSync(RECENT_FILE, JSON.stringify(recent, null, 1)); } catch { /* sem disco */ }
+    try { writeJson(RECENT_FILE, recent, 1); } catch { /* sem disco */ }
   }
 
   // lê uma imagem ou projeto para a tela: { name, path, kind: "image" | "project", mime, data (base64) | project }
@@ -59,7 +59,7 @@ exports.activate = (ctx) => {
   });
   ctx.handle("open-path", (file) => load(String(file)));
   ctx.handle("recent", () => recent.filter((f) => fs.existsSync(f)).map((f) => ({ path: f, name: path.basename(f), dir: path.dirname(f) })));
-  ctx.handle("forget-recent", (file) => { recent = recent.filter((f) => f !== file); fs.writeFileSync(RECENT_FILE, JSON.stringify(recent, null, 1)); return true; });
+  ctx.handle("forget-recent", (file) => { recent = recent.filter((f) => f !== file); writeJson(RECENT_FILE, recent, 1); return true; });
 
   // salvar: bytes vêm da tela (Uint8Array). Sem caminho, pergunta onde salvar.
   ctx.handle("save", async ({ bytes, text, path: file, suggested, format }) => {
@@ -71,16 +71,27 @@ exports.activate = (ctx) => {
       if (!file) return null;
     }
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, text != null ? text : Buffer.from(bytes));
+    writeFile(file, text != null ? text : Buffer.from(bytes));
     remember(file);
     if (format !== "pfoto") toLibrary(file);
     return { path: file, name: path.basename(file) };
+  });
+  // ---------------------------------------------------------------- rascunhos: cada imagem aberta com mudanças fica guardada.
+  // Se a Central fechar, atualizar ou o PC desligar antes de salvar, a tela oferece para recuperar ao abrir de novo.
+  const DRAFTS = path.join(ctx.dataDir, "rascunhos");
+  const draftFile = (id) => path.join(DRAFTS, String(id).replace(/[^\w-]/g, "").slice(0, 40) + ".pfoto");
+  ctx.handle("draft-save", (id, text) => { fs.mkdirSync(DRAFTS, { recursive: true }); const f = draftFile(id); fs.writeFileSync(f + ".tmp", String(text)); fs.renameSync(f + ".tmp", f); return true; });
+  ctx.handle("draft-clear", (id) => { fs.rmSync(id ? draftFile(id) : DRAFTS, { recursive: true, force: true }); return true; });
+  ctx.handle("draft-list", () => {
+    let names = []; try { names = fs.readdirSync(DRAFTS).filter((f) => f.endsWith(".pfoto")); } catch { /* nenhum */ }
+    return names.map((f) => { try { return { id: f.replace(/\.pfoto$/, ""), at: fs.statSync(path.join(DRAFTS, f)).mtimeMs, project: JSON.parse(fs.readFileSync(path.join(DRAFTS, f), "utf8")) }; } catch { return null; } })
+      .filter((d) => d && d.project && d.project.schema === 1).sort((a, b) => a.at - b.at);
   });
   ctx.handle("show-item", (file) => ctx.host.showItem(file));
   ctx.handle("clipboard", () => ctx.host.readClipboard());
   ctx.handle("prefs", (patch) => {
     let prefs = readJson(PREFS_FILE, {});
-    if (patch) { prefs = { ...prefs, ...patch }; fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs, null, 1)); }
+    if (patch) { prefs = { ...prefs, ...patch }; writeJson(PREFS_FILE, prefs, 1); }
     return prefs;
   });
   ctx.handle("export-dir", () => exportDir());
@@ -98,8 +109,7 @@ exports.activate = (ctx) => {
   const invPath = (id, ext) => path.join(INV_DIR, id + "." + ext);
   function invSave() {
     fs.mkdirSync(INV_DIR, { recursive: true });
-    fs.writeFileSync(INV_FILE + ".tmp", JSON.stringify(inv, null, 1));
-    fs.renameSync(INV_FILE + ".tmp", INV_FILE);
+    writeJson(INV_FILE, inv, 1);
   }
   function invDrop(it) {
     inv.items = inv.items.filter((x) => x !== it);
@@ -240,7 +250,12 @@ exports.activate = (ctx) => {
   ctx.handle("tool:export_image", async (args = {}) => {
     const format = ["png", "jpg", "webp"].includes(args.format) ? args.format : "png";
     const res = await toUi("export_image", { format, quality: args.quality });
-    let file = args.path ? String(args.path) : path.join(exportDir(), res.suggested.replace(/\.[^.]+$/, "") + "." + format);
+    let file = args.path ? String(args.path) : "";
+    if (!file) { // sem caminho: pasta padrão, sem escrever por cima de uma imagem que já existe
+      const base = path.join(exportDir(), res.suggested.replace(/\.[^.]+$/, ""));
+      file = base + "." + format;
+      for (let i = 2; fs.existsSync(file); i++) file = `${base} (${i}).${format}`;
+    }
     if (path.extname(file).toLowerCase() !== "." + format && !(format === "jpg" && /\.jpe?g$/i.test(file))) file += "." + format;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, Buffer.from(res.bytes));

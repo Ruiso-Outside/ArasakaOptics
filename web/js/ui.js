@@ -750,5 +750,6 @@
     piphin.on("open-file", async (r) => { try { await io.openLoaded(r); PF.toast(`"${r.name}" chegou do ${r.from || "Central"}`, "ok"); } catch (e) { PF.toast(e.message, "err"); } });
     PF.emit("doc", null);
     piphin.invoke("ui-ready");
+    await io.offerDrafts();
   })();
 })();
