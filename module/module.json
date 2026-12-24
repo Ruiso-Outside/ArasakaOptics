@@ -1,12 +1,12 @@
 {
   "id": "foto",
-  "name": "Ateliê",
+  "name": "Imagens",
   "version": "0.0.0",
   "description": "Editor de imagens completo: camadas, seleções, pincéis, texto, ajustes e filtros.",
   "main": "backend.js",
   "ui": "web/index.html",
   "icon": "icons/foto.png",
-  "accent": "#ffa86b",
+  "accent": "#2a2fff",
   "minHub": "1.4.0",
   "opens": [
     "image"
@@ -21,7 +21,7 @@
       "name": "image_info",
       "title": "Ver a imagem aberta",
       "readOnly": true,
-      "description": "Mostra a imagem aberta no Ateliê: nome, tamanho em pixels, camadas e se há seleção.",
+      "description": "Mostra a imagem aberta no Imagens: nome, tamanho em pixels, camadas e se há seleção.",
       "input": {
         "type": "object",
         "properties": {}
@@ -30,7 +30,7 @@
     {
       "name": "open_image",
       "title": "Abrir imagem",
-      "description": "Abre um arquivo de imagem (PNG, JPG, WebP, GIF, BMP) ou projeto .pfoto no Ateliê para editar.",
+      "description": "Abre um arquivo de imagem (PNG, JPG, WebP, GIF, BMP) ou projeto .pfoto no Imagens para editar.",
       "input": {
         "type": "object",
         "properties": {
@@ -295,7 +295,7 @@
     {
       "name": "undo",
       "title": "Desfazer",
-      "description": "Desfaz a última alteração no Ateliê.",
+      "description": "Desfaz a última alteração no Imagens.",
       "input": {
         "type": "object",
         "properties": {}
