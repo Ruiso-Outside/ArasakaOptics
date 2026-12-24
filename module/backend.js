@@ -76,6 +76,17 @@ exports.activate = (ctx) => {
     if (format !== "pfoto") toLibrary(file);
     return { path: file, name: path.basename(file) };
   });
+  // ---------------------------------------------------------------- rascunhos: cada imagem aberta com mudanças fica guardada.
+  // Se a Central fechar, atualizar ou o PC desligar antes de salvar, a tela oferece para recuperar ao abrir de novo.
+  const DRAFTS = path.join(ctx.dataDir, "rascunhos");
+  const draftFile = (id) => path.join(DRAFTS, String(id).replace(/[^\w-]/g, "").slice(0, 40) + ".pfoto");
+  ctx.handle("draft-save", (id, text) => { fs.mkdirSync(DRAFTS, { recursive: true }); const f = draftFile(id); fs.writeFileSync(f + ".tmp", String(text)); fs.renameSync(f + ".tmp", f); return true; });
+  ctx.handle("draft-clear", (id) => { fs.rmSync(id ? draftFile(id) : DRAFTS, { recursive: true, force: true }); return true; });
+  ctx.handle("draft-list", () => {
+    let names = []; try { names = fs.readdirSync(DRAFTS).filter((f) => f.endsWith(".pfoto")); } catch { /* nenhum */ }
+    return names.map((f) => { try { return { id: f.replace(/\.pfoto$/, ""), at: fs.statSync(path.join(DRAFTS, f)).mtimeMs, project: JSON.parse(fs.readFileSync(path.join(DRAFTS, f), "utf8")) }; } catch { return null; } })
+      .filter((d) => d && d.project && d.project.schema === 1).sort((a, b) => a.at - b.at);
+  });
   ctx.handle("show-item", (file) => ctx.host.showItem(file));
   ctx.handle("clipboard", () => ctx.host.readClipboard());
   ctx.handle("prefs", (patch) => {
@@ -240,7 +251,12 @@ exports.activate = (ctx) => {
   ctx.handle("tool:export_image", async (args = {}) => {
     const format = ["png", "jpg", "webp"].includes(args.format) ? args.format : "png";
     const res = await toUi("export_image", { format, quality: args.quality });
-    let file = args.path ? String(args.path) : path.join(exportDir(), res.suggested.replace(/\.[^.]+$/, "") + "." + format);
+    let file = args.path ? String(args.path) : "";
+    if (!file) { // sem caminho: pasta padrão, sem escrever por cima de uma imagem que já existe
+      const base = path.join(exportDir(), res.suggested.replace(/\.[^.]+$/, ""));
+      file = base + "." + format;
+      for (let i = 2; fs.existsSync(file); i++) file = `${base} (${i}).${format}`;
+    }
     if (path.extname(file).toLowerCase() !== "." + format && !(format === "jpg" && /\.jpe?g$/i.test(file))) file += "." + format;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, Buffer.from(res.bytes));
